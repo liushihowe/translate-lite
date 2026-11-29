@@ -36,6 +36,7 @@ function defaults() {
     history: [], // 翻译历史 {input, output},上限见 main.js trimHistory
     prefs: {
       theme: "system", // light | dark | system
+      streamOutput: true, // 流式输出;关闭则等生成完毕一次性显示
       providerId: null,
       modelId: null,
       prompt: { system: DEFAULT_PROMPT_SYSTEM, user: DEFAULT_PROMPT_USER }, // 活动提示词:规则在 system,待翻译文本包装在 user

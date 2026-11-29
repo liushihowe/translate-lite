@@ -2,7 +2,7 @@
    main.js — 入口:事件绑定与翻译流程编排
    ============================================================ */
 
-import { streamChat } from "./api.js";
+import { chatCompletion } from "./api.js";
 import { t, applyTranslations } from "./i18n.js";
 import {
   getState,
@@ -60,6 +60,7 @@ function init() {
   refreshModelButton();
   promptSystemEl.value = getState().prefs.prompt.system;
   promptUserEl.value = getState().prefs.prompt.user;
+  $("stream-toggle").checked = getState().prefs.streamOutput;
   updateCount();
   refreshTranslateHint();
   bindEvents();
@@ -236,6 +237,9 @@ function bindEvents() {
   $("open-settings").addEventListener("click", openSettings);
   $("close-settings").addEventListener("click", () => settingsEl.close());
   closeOnBackdropClick(settingsEl);
+
+  /* ----- 流式输出开关 ----- */
+  $("stream-toggle").addEventListener("change", (e) => setPrefs({ streamOutput: e.target.checked }));
 
   /* ----- 关于 ----- */
   $("open-about").addEventListener("click", () => aboutEl.showModal());
@@ -563,7 +567,6 @@ async function doTranslate(fromRight) {
   }
 
   const request = new AbortController();
-  const previousText = outputEl.value;
   controller = request;
   activeFromRight = fromRight;
   historyIndex = null;
@@ -574,6 +577,9 @@ async function doTranslate(fromRight) {
   outputReasoningEl.hidden = true;
   outputReasoningEl.open = true;
   outputReasoningBodyEl.textContent = "";
+  /* 点击翻译即清空对侧旧译文,等待期间不再显示过期结果 */
+  outputEl.value = "";
+  if (fromRight) updateCount();
 
   /* 活动提示词:角色规则走 system,待翻译文本包装进 user */
   const activePrompt = getState().prefs.prompt;
@@ -587,18 +593,18 @@ async function doTranslate(fromRight) {
   let acc = "";
 
   try {
-    await streamChat({
+    await chatCompletion({
       endpointUrl: cur.provider.endpointUrl,
       apiKey: cur.provider.apiKey,
       model: cur.model,
       extra: cur.extra, // 模型级附加参数(思考档位等),未配置则为空
+      stream: getState().prefs.streamOutput,
       system,
       user,
       signal: request.signal,
       onDelta: (d) => {
         acc += d;
         outputEl.value = acc;
-        outputEl.scrollTop = outputEl.scrollHeight;
         if (fromRight) updateCount();
       },
       onReasoning: (r) => {
@@ -618,8 +624,6 @@ async function doTranslate(fromRight) {
     if (e.name === "AbortError") {
       paneStatus(outputMetaEl, t("stopped"));
     } else {
-      outputEl.value = previousText;
-      if (fromRight) updateCount();
       outputReasoningEl.hidden = true;
       /* 完整错误写入编辑栏脚注行,常驻可读、可选中复制 */
       paneStatus(outputMetaEl, `${t("requestFailed")}: ${e.message}`, "error");

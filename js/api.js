@@ -1,23 +1,25 @@
 /* ============================================================
-   api.js — OpenAI Chat Completions 流式调用(浏览器直连)
+   api.js — OpenAI Chat Completions 调用(浏览器直连,可选流式)
    ============================================================ */
 
 /**
- * 流式对话。SSE 增量通过回调吐出,兼容思考模型:
+ * 请求 Chat Completions。流式模式经 SSE 增量回调吐出,兼容思考模型:
  * DeepSeek / Qwen 等网关会把思考内容放在 delta.reasoning_content。
+ * 非流式模式一次性解析完整 JSON,正文与思考内容整段回调。
  *
  * @param {object} o
  * @param {string} o.endpointUrl 完整的 Chat Completions 接口地址
  * @param {string} o.apiKey
  * @param {string} o.model
  * @param {object} o.extra     并入 body 的附加参数(思考档位等)
+ * @param {boolean} [o.stream=true] 是否流式输出
  * @param {string} o.system    系统提示词
  * @param {string} o.user      用户输入
  * @param {AbortSignal} o.signal
  * @param {(text:string)=>void} o.onDelta      正文增量
  * @param {(text:string)=>void} o.onReasoning  思考过程增量(可选)
  */
-export async function streamChat({ endpointUrl, apiKey, model, extra = {}, system, user, signal, onDelta, onReasoning }) {
+export async function chatCompletion({ endpointUrl, apiKey, model, extra = {}, stream = true, system, user, signal, onDelta, onReasoning }) {
   const resp = await fetch(endpointUrl, {
     method: "POST",
     signal,
@@ -27,7 +29,7 @@ export async function streamChat({ endpointUrl, apiKey, model, extra = {}, syste
     },
     body: JSON.stringify({
       model,
-      stream: true,
+      stream,
       messages: [
         ...(system ? [{ role: "system", content: system }] : []),
         { role: "user", content: user },
@@ -49,6 +51,23 @@ export async function streamChat({ endpointUrl, apiKey, model, extra = {}, syste
       }
     }
     throw new Error(msg);
+  }
+
+  if (!stream) {
+    const body = await resp.text();
+    let data;
+    try {
+      data = JSON.parse(body);
+    } catch {
+      throw new Error(body);
+    }
+    if (data.error) {
+      throw new Error(typeof data.error === "string" ? data.error : data.error.message || JSON.stringify(data.error));
+    }
+    const message = data.choices?.[0]?.message || {};
+    if (message.reasoning_content && onReasoning) onReasoning(message.reasoning_content);
+    if (message.content) onDelta(message.content);
+    return;
   }
 
   const reader = resp.body.getReader();

@@ -1,6 +1,6 @@
 # 译流 Yiliu · Chinese–English Intertranslation  
 
-A purely static, zero-dependency, zero-build Chinese–English intertranslation web page. It connects directly to any **OpenAI Chat Completions–compatible API** from the browser, supports streaming output, and includes a thinking mode (disabled by default). Providers must specify the full chat completion endpoint URL.  
+A purely static, zero-dependency, zero-build Chinese–English intertranslation web page. It connects directly to any **OpenAI Chat Completions–compatible API** from the browser, supports streaming output (toggleable in Settings — turn it off to get the whole result at once), and includes a thinking mode (disabled by default). Providers must specify the full chat completion endpoint URL.  
 
 The new configuration uses independent local storage keys; previous settings will not be imported automatically. You need to re-add providers and models.  
 
