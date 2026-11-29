@@ -5,6 +5,9 @@
       <stop offset="1" stop-color="#7e5260"/>
     </linearGradient>
   </defs>
-  <rect width="64" height="64" rx="14" fill="url(#g)"/>
-  <text x="32" y="43" font-family="PingFang SC, Microsoft YaHei, sans-serif" font-size="30" font-weight="600" fill="#ffffff" text-anchor="middle">译</text>
+  <rect width="64" height="64" rx="15" fill="url(#g)"/>
+  <g fill="none" stroke="#ffffff" stroke-width="6" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M14 22h36M42 14l8 8-8 8"/>
+    <path d="M50 42H14M22 34l-8 8 8 8"/>
+  </g>
 </svg>

@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>端到端翻译 · 中英互译</title>
+  <title>译流 · 中英互译</title>
   <meta name="description" content="纯浏览器运行的中英互译工具,支持 OpenAI 兼容接口与思考模式">
   <link rel="icon" href="favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="styles.css">
@@ -26,19 +26,27 @@
   <!-- ============ 顶栏 ============ -->
   <header class="masthead">
     <div class="brand">
-      <div class="logo" aria-hidden="true">译</div>
+      <div class="logo" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 9h14M15 5l4 4-4 4"/><path d="M19 15H5M9 11l-4 4 4 4"/></svg>
+      </div>
       <div class="brand-text">
-        <h1 data-i18n="brand">端到端翻译</h1>
-        <p class="subtitle" data-i18n="subtitle">中英互译 · 端到端 · 纯浏览器运行</p>
+        <h1 data-i18n="brand">译流</h1>
+        <p class="subtitle" data-i18n="subtitle">中英互译 · 流式输出 · 纯浏览器运行</p>
       </div>
     </div>
     <div class="masthead-actions">
+      <button id="open-shortcuts" class="icon-btn" title="快捷键" data-i18n-title="shortcutsTitle">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M6 14h.01M18 14h.01M9 14h6"/></svg>
+      </button>
+      <button id="open-about" class="icon-btn" title="关于" data-i18n-title="aboutTitle">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4m0-4h.01"/></svg>
+      </button>
       <button id="theme-toggle" class="icon-btn" title="切换深浅色" data-i18n-title="themeTitle">
         <svg class="icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
         <svg class="icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32 1.41 1.41M2 12h2m16 0h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/></svg>
       </button>
       <button id="open-settings" class="icon-btn" title="设置" data-i18n-title="settingsTitle">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.01a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 21v-7m0-4V3m8 18v-9m0-4V3m8 18v-5m0-4V3M1 14h6M9 8h6m2 8h6"/></svg>
       </button>
     </div>
   </header>
@@ -120,9 +128,39 @@
 
       <section class="settings-sec">
         <h3 data-i18n="promptHeading">翻译提示词</h3>
-        <p class="hint"><code>{{text}}</code> <span data-i18n="promptHint">会被替换为输入内容;目标语言由模型自动判断,中文 ↔ 英文互译。</span></p>
-        <textarea id="prompt-input" rows="9" spellcheck="false"></textarea>
+        <div class="prompt-presets" id="prompt-roles"></div>
+        <div class="prompt-presets">
+          <button type="button" class="ghost-btn small" id="prompt-save-as" data-i18n="savePromptAs">＋ 新增角色</button>
+        </div>
+        <div class="prompt-grid">
+          <label class="field">
+            <span data-i18n="promptSystemLabel">系统提示词 · 角色规则</span>
+            <textarea id="prompt-system" class="mono" rows="8" spellcheck="false"></textarea>
+          </label>
+          <label class="field">
+            <span data-i18n="promptUserLabel">用户提示词 · 文本模板({{text}} 为待翻译内容)</span>
+            <textarea id="prompt-user" class="mono" rows="4" spellcheck="false"></textarea>
+          </label>
+        </div>
       </section>
+
+      <section class="settings-sec">
+        <h3 data-i18n="configHeading">配置导入 / 导出</h3>
+        <p class="hint" data-i18n="configHint">导出的 JSON 包含 API Key,请妥善保管;导入将覆盖现有提供商与提示词。</p>
+        <div class="config-actions">
+          <button id="export-config" class="secondary-btn">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+            <span data-i18n="exportConfig">导出 JSON</span>
+          </button>
+          <button id="import-config" class="secondary-btn">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+            <span data-i18n="importConfig">导入 JSON</span>
+          </button>
+          <input id="import-file" type="file" accept=".json,application/json" hidden>
+        </div>
+      </section>
+
+      <div class="dialog-status" hidden></div>
     </div>
   </dialog>
 
@@ -130,8 +168,17 @@
   <dialog id="provider-form" class="dialog dialog-form">
     <div class="dialog-head">
       <h2 id="pf-title">添加提供商</h2>
+      <button id="close-provider" class="icon-btn" title="关闭(不保存)" data-i18n-title="discardTitle">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
+      </button>
     </div>
     <div class="dialog-body">
+      <div class="preset-row">
+        <span class="preset-label" data-i18n="presetLabel">预设:</span>
+        <button type="button" class="ghost-btn small" data-preset="deepseek" data-i18n="presetDeepseek">DeepSeek</button>
+        <button type="button" class="ghost-btn small" data-preset="siliconflow" data-i18n="presetSiliconflow">硅基流动</button>
+        <button type="button" class="ghost-btn small" data-preset="tencent" data-i18n="presetTencent">腾讯混元</button>
+      </div>
       <label class="field">
         <span data-i18n="providerName">名称</span>
         <input id="pf-name" type="text" placeholder="如 DeepSeek 官方" data-i18n-placeholder="providerNamePlaceholder">
@@ -139,6 +186,11 @@
       <label class="field">
         <span data-i18n="endpointLabel">完整接口地址（OpenAI 兼容的 Chat Completions URL）</span>
         <input id="pf-url" type="text" class="mono" placeholder="https://api.deepseek.com/v1/chat/completions">
+      </label>
+      <label class="field" id="pf-relay-row" hidden>
+        <span data-i18n="relayLabel">CF 中继域名（可选）</span>
+        <input id="pf-relay" type="text" class="mono" placeholder="your-worker.your-subdomain.workers.dev">
+        <span class="hint" data-i18n="relayHint">TokenHub 未开 CORS,浏览器直连会 Failed to fetch。部署仓库 relay/worker.js 后填入你的 Worker 域名;留空则直连。</span>
       </label>
       <label class="field">
         <span data-i18n="apiKey">API Key</span>
@@ -152,14 +204,54 @@
         <div id="pf-models" class="model-list"></div>
         <button id="pf-add-model" type="button" class="secondary-btn model-add" data-i18n="addModel">+ 添加模型</button>
       </div>
-    </div>
-    <div class="dialog-foot">
-      <button id="pf-cancel" class="ghost-btn" data-i18n="cancel">取消</button>
-      <button id="pf-save" class="primary-btn" data-i18n="save">保存</button>
+      <div class="dialog-status" hidden></div>
     </div>
   </dialog>
 
-  <div id="toast"></div>
+  <!-- ============ 快捷键 ============ -->
+  <dialog id="shortcuts" class="dialog dialog-about">
+    <div class="dialog-head">
+      <h2 data-i18n="shortcutsHeading">快捷键</h2>
+      <button id="close-shortcuts" class="icon-btn" title="关闭" data-i18n-title="closeTitle">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
+      </button>
+    </div>
+    <div class="dialog-body">
+      <dl class="shortcut-list" id="shortcut-list"></dl>
+      <div class="dialog-status" hidden></div>
+    </div>
+  </dialog>
+
+  <!-- ============ 关于 ============ -->
+  <dialog id="about" class="dialog dialog-about">
+    <div class="dialog-head">
+      <h2 data-i18n="aboutHeading">关于</h2>
+      <button id="close-about" class="icon-btn" title="关闭" data-i18n-title="closeTitle">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
+      </button>
+    </div>
+    <div class="dialog-body">
+      <div class="about-brand">
+        <div class="logo" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 9h14M15 5l4 4-4 4"/><path d="M19 15H5M9 11l-4 4 4 4"/></svg>
+        </div>
+        <div>
+          <b data-i18n="brand">译流</b>
+          <p class="about-desc" data-i18n="aboutDesc">纯浏览器运行的中英互译工具,零依赖零构建;API Key 只保存在本机 localStorage,请求直连你所配置的服务商。</p>
+        </div>
+      </div>
+      <ul class="about-list">
+        <li><a href="https://liushihowe.github.io/Wonderful-Color/" target="_blank" rel="noopener"><span data-i18n="aboutColorSource">配色方案</span><span class="about-link-name">Wonderful-Color ↗</span></a></li>
+        <li><a href="https://m3.material.io/" target="_blank" rel="noopener"><span data-i18n="aboutDesignSystem">设计体系</span><span class="about-link-name">Material You ↗</span></a></li>
+        <li><a href="https://github.com/liushihowe" target="_blank" rel="noopener"><span data-i18n="aboutAuthor">作者</span><span class="about-link-name">@liushihowe ↗</span></a></li>
+        <li><a href="https://github.com/liushihowe/End-to-end-translation" target="_blank" rel="noopener"><span data-i18n="aboutSource">源码仓库</span><span class="about-link-name">End-to-end-translation ↗</span></a></li>
+        <li><a href="https://github.com/liushihowe/End-to-end-translation/issues" target="_blank" rel="noopener"><span data-i18n="aboutFeedback">反馈问题</span><span class="about-link-name">GitHub Issues ↗</span></a></li>
+      </ul>
+    </div>
+  </dialog>
+
+
+
 
   <script type="module" src="js/main.js"></script>
 </body>

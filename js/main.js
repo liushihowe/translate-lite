@@ -9,7 +9,8 @@ import {
   setState,
   setPrefs,
   currentModel,
-  DEFAULT_PROMPT,
+  uid,
+  DEFAULT_SHORTCUTS,
 } from "./state.js";
 import {
   renderModelMenu,
@@ -17,7 +18,12 @@ import {
   openProviderForm,
   addModelRow,
   collectProviderForm,
-  toast,
+  applyProviderPreset,
+  PROVIDER_PRESETS,
+  renderPromptRoles,
+  renderShortcutsList,
+  SHORTCUT_ACTIONS,
+  dialogStatus,
 } from "./ui.js";
 
 const $ = (id) => document.getElementById(id);
@@ -37,9 +43,12 @@ const modelBtn = $("model-btn");
 const modelNameEl = $("model-name");
 const modelMenuEl = $("model-menu");
 const settingsEl = $("settings");
+const aboutEl = $("about");
+const shortcutsEl = $("shortcuts");
 const providerFormEl = $("provider-form");
 const providerListEl = $("provider-list");
-const promptInput = $("prompt-input");
+const promptSystemEl = $("prompt-system");
+const promptUserEl = $("prompt-user");
 
 let controller = null;
 let activeFromRight = false;
@@ -49,46 +58,160 @@ init();
 function init() {
   applyTranslations();
   refreshModelButton();
-  promptInput.value = getState().prefs.prompt;
+  promptSystemEl.value = getState().prefs.prompt.system;
+  promptUserEl.value = getState().prefs.prompt.user;
   updateCount();
+  refreshTranslateHint();
   bindEvents();
 }
 
 function bindEvents() {
   translateBtn.addEventListener("click", () => doTranslate(false));
   reverseBtn.addEventListener("click", () => doTranslate(true));
-  sourceEl.addEventListener("keydown", (e) => {
-    if ((e.ctrlKey || e.metaKey) && e.key === "Enter") doTranslate(false);
-  });
-  resultEl.addEventListener("keydown", (e) => {
-    if ((e.ctrlKey || e.metaKey) && e.key === "Enter") doTranslate(true);
-  });
   sourceEl.addEventListener("input", () => {
     updateCount();
-    sourceMetaEl.textContent = "";
+    paneStatus(sourceMetaEl, "");
     sourceReasoningEl.hidden = true;
+    historyIndex = null;
   });
   resultEl.addEventListener("input", () => {
-    metaEl.textContent = "";
+    paneStatus(metaEl, "");
     reasoningEl.hidden = true;
+    historyIndex = null;
   });
 
   $("btn-clear").addEventListener("click", () => {
     sourceEl.value = "";
     updateCount();
-    sourceMetaEl.textContent = "";
+    paneStatus(sourceMetaEl, "");
     sourceReasoningEl.hidden = true;
     sourceEl.focus();
   });
   $("btn-clear-result").addEventListener("click", () => {
     resultEl.value = "";
-    metaEl.textContent = "";
+    paneStatus(metaEl, "");
     reasoningEl.hidden = true;
     resultEl.focus();
   });
 
-  $("btn-copy-source").addEventListener("click", () => copyText(sourceEl.value));
-  $("btn-copy").addEventListener("click", () => copyText(resultEl.value));
+  $("btn-copy-source").addEventListener("click", () => copyText(sourceEl.value, sourceMetaEl));
+  $("btn-copy").addEventListener("click", () => copyText(resultEl.value, metaEl));
+
+  /* ----- 全局快捷键 (可自定义,快捷键面板里点击键位录制) ----- */
+  let recordingAction = null;
+
+  function comboFromEvent(e) {
+    const parts = [];
+    if (e.ctrlKey || e.metaKey) parts.push("Ctrl");
+    if (e.shiftKey) parts.push("Shift");
+    if (e.altKey) parts.push("Alt");
+    parts.push(e.key.length === 1 ? e.key.toUpperCase() : e.key);
+    return parts.join("+");
+  }
+
+  function shortcutOwner(combo, exceptAction) {
+    for (const action of SHORTCUT_ACTIONS) {
+      if (action.id === exceptAction) continue;
+      if (getState().prefs.shortcuts[action.id] === combo) return t(action.labelKey);
+    }
+    return null;
+  }
+
+  function stopRecording() {
+    recordingAction = null;
+    renderShortcutsList($("shortcut-list"));
+  }
+
+  function openShortcuts() {
+    renderShortcutsList($("shortcut-list"));
+    dialogStatus(shortcutsEl, "");
+    shortcutsEl.showModal();
+  }
+
+  document.addEventListener("keydown", (e) => {
+    if (recordingAction) {
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.key === "Escape") return stopRecording();
+      if (["Control", "Shift", "Alt", "Meta"].includes(e.key)) return; // 只按了修饰键,等主键
+      if (!e.ctrlKey && !e.metaKey && e.key !== "Enter") {
+        dialogStatus(shortcutsEl, t("scNeedModifier"), "error");
+        return stopRecording();
+      }
+      const combo = comboFromEvent(e);
+      const owner = shortcutOwner(combo, recordingAction);
+      if (owner) {
+        dialogStatus(shortcutsEl, t("scConflict", { name: owner }), "error");
+        return stopRecording();
+      }
+      setPrefs({ shortcuts: { ...getState().prefs.shortcuts, [recordingAction]: combo } });
+      stopRecording();
+      refreshTranslateHint();
+      return;
+    }
+
+    if (e.key === "Escape" && (providerFormEl.open || settingsEl.open || aboutEl.open || shortcutsEl.open || !modelMenuEl.hidden)) {
+      /* 拦截原生 Esc 关闭,让"关闭"键位也可自定义 */
+      e.preventDefault();
+      if (comboFromEvent(e) === getState().prefs.shortcuts.close) closeTopmostOverlay();
+      return;
+    }
+    const combo = comboFromEvent(e);
+    const { shortcuts } = getState().prefs;
+    const inPane = document.activeElement === sourceEl || document.activeElement === resultEl;
+
+    /* ↑/↓ 回溯翻译历史:空输入或回溯态时接管,其余时候让光标正常移动 */
+    if (inPane && !e.ctrlKey && !e.metaKey && !e.altKey && (e.key === "ArrowUp" || e.key === "ArrowDown")) {
+      if (handleHistoryKey(e)) e.preventDefault();
+      return;
+    }
+
+    /* 无修饰键组合只在翻译文本框内生效,不劫持按钮回车等原生行为 */
+    if (!(e.ctrlKey || e.metaKey) && !(inPane && e.key === "Enter")) return;
+
+    /* 换行/翻译改键后,未匹配任何动作的 Enter 不再原生换行 */
+    if (inPane && e.key === "Enter" && !Object.values(shortcuts).includes(combo)) {
+      e.preventDefault();
+      return;
+    }
+
+    if (combo === shortcuts.translate) {
+      e.preventDefault();
+      doTranslate(document.activeElement === resultEl);
+    } else if (inPane && combo === shortcuts.newline && shortcuts.newline !== "Enter") {
+      e.preventDefault();
+      insertNewline(document.activeElement);
+    } else if (combo === shortcuts.modelMenu) {
+      e.preventDefault();
+      toggleModelMenu(modelMenuEl.hidden);
+    } else if (combo === shortcuts.settings) {
+      e.preventDefault();
+      openSettings();
+    } else if (combo === shortcuts.help) {
+      e.preventDefault();
+      openShortcuts();
+    } else if (combo === shortcuts.close) {
+      e.preventDefault();
+      closeTopmostOverlay();
+    }
+  });
+
+  shortcutsEl.addEventListener("click", (e) => {
+    const editBtn = e.target.closest("[data-shortcut-edit]");
+    if (editBtn) {
+      for (const el of shortcutsEl.querySelectorAll(".shortcut-key.recording")) el.classList.remove("recording");
+      recordingAction = editBtn.dataset.shortcutEdit;
+      const btn = shortcutsEl.querySelector(`[data-shortcut-edit="${recordingAction}"]`);
+      btn.classList.add("recording");
+      btn.textContent = t("scRecording");
+    } else if (recordingAction) {
+      stopRecording(); // 点到面板空白处取消录制
+    }
+  });
+
+  $("open-shortcuts").addEventListener("click", openShortcuts);
+  $("close-shortcuts").addEventListener("click", () => shortcutsEl.close());
+  closeOnBackdropClick(shortcutsEl);
 
   /* ----- 模型菜单 ----- */
   modelBtn.addEventListener("click", () => toggleModelMenu(modelMenuEl.hidden));
@@ -112,15 +235,85 @@ function bindEvents() {
   /* ----- 设置面板 ----- */
   $("open-settings").addEventListener("click", openSettings);
   $("close-settings").addEventListener("click", () => settingsEl.close());
-  settingsEl.addEventListener("click", (e) => {
-    if (e.target === settingsEl) settingsEl.close();
+  closeOnBackdropClick(settingsEl);
+
+  /* ----- 关于 ----- */
+  $("open-about").addEventListener("click", () => aboutEl.showModal());
+  $("close-about").addEventListener("click", () => aboutEl.close());
+  closeOnBackdropClick(aboutEl);
+
+  promptSystemEl.addEventListener("change", promptInputToState);
+  promptUserEl.addEventListener("change", promptInputToState);
+
+  /* ----- 提示词角色:应用 / 编辑 / 删除 ----- */
+  const promptRolesEl = $("prompt-roles");
+  const findRole = (id) => getState().prefs.customPrompts.find((r) => r.id === id);
+  const roleDisplayName = (role) => (role.nameKey ? t(role.nameKey) : role.name);
+
+  $("prompt-save-as").addEventListener("click", () => {
+    const user = promptUserEl.value.trim();
+    if (!user) return dialogStatus(settingsEl, t("promptEmpty"), "error");
+    const fallback = `${t("promptPresetCustom")} ${getState().prefs.customPrompts.length + 1}`;
+    const name = prompt(t("promptNamePrompt"), fallback);
+    if (!name || !name.trim()) return;
+    const role = { id: uid(), name: name.trim(), system: promptSystemEl.value, user };
+    setPrefs({ customPrompts: [...getState().prefs.customPrompts, role] });
+    renderPromptRoles(promptRolesEl);
+    dialogStatus(settingsEl, t("saved"), "ok");
   });
 
-  promptInput.addEventListener("change", () => setPrefs({ prompt: promptInput.value }));
+  promptRolesEl.addEventListener("click", (e) => {
+    const editBtn = e.target.closest("[data-prompt-role-edit]");
+    const delBtn = e.target.closest("[data-prompt-role-del]");
+    const applyBtn = e.target.closest("[data-prompt-role]");
+    if (editBtn) {
+      const role = findRole(editBtn.dataset.promptRoleEdit);
+      if (!role) return;
+      const user = promptUserEl.value.trim();
+      if (!user) return dialogStatus(settingsEl, t("promptEmpty"), "error");
+      const name = prompt(t("promptNamePrompt"), roleDisplayName(role));
+      if (!name || !name.trim()) return;
+      const updated = { id: role.id, name: name.trim(), system: promptSystemEl.value, user };
+      setPrefs({
+        customPrompts: getState().prefs.customPrompts.map((r) => (r.id === role.id ? updated : r)),
+      });
+      renderPromptRoles(promptRolesEl);
+      dialogStatus(settingsEl, t("saved"), "ok");
+    } else if (delBtn) {
+      const role = findRole(delBtn.dataset.promptRoleDel);
+      if (role && confirm(t("deleteRoleConfirm", { name: roleDisplayName(role) }))) {
+        setPrefs({ customPrompts: getState().prefs.customPrompts.filter((r) => r.id !== role.id) });
+        renderPromptRoles(promptRolesEl);
+        dialogStatus(settingsEl, t("deleted"), "info");
+      }
+    } else if (applyBtn) {
+      const role = findRole(applyBtn.dataset.promptRole);
+      if (!role) return;
+      promptSystemEl.value = role.system || "";
+      promptUserEl.value = role.user;
+      promptInputToState();
+    }
+  });
 
   /* ----- 提供商 CRUD ----- */
   $("add-provider").addEventListener("click", () => openProviderForm(providerFormEl));
   $("pf-add-model").addEventListener("click", () => addModelRow($("pf-models")));
+  providerFormEl.addEventListener("click", (e) => {
+    const presetBtn = e.target.closest("[data-preset]");
+    if (!presetBtn) return;
+    const preset = PROVIDER_PRESETS[presetBtn.dataset.preset];
+    applyProviderPreset(providerFormEl, preset);
+    const useRelay = presetBtn.dataset.preset === "tencent";
+    $("pf-relay-row").hidden = !useRelay;
+    $("pf-relay").value = "";
+  });
+  /* 腾讯预设专属:填了中继域名就用中继地址,清空则回退直连 */
+  $("pf-relay").addEventListener("input", () => {
+    const host = $("pf-relay").value.trim().replace(/^https?:\/\//, "").replace(/\/.*$/, "");
+    $("pf-url").value = host
+      ? `https://${host}/v1/chat/completions`
+      : PROVIDER_PRESETS.tencent.endpointUrl;
+  });
   $("pf-models").addEventListener("click", (e) => {
     if (e.target.closest("[data-remove-model]")) e.target.closest(".model-row").remove();
   });
@@ -137,33 +330,79 @@ function bindEvents() {
         if (getState().prefs.providerId === p.id) setPrefs({ providerId: null, modelId: null });
         renderProviderList(providerListEl);
         refreshModelButton();
-        toast(t("deleted"));
+        dialogStatus(settingsEl, t("deleted"), "info");
       }
     }
   });
 
-  $("pf-save").addEventListener("click", () => {
-    const data = collectProviderForm(providerFormEl);
-    if (!data) return;
-    setState((s) => {
-      const exists = s.providers.some((p) => p.id === data.id);
-      return {
-        providers: exists
-          ? s.providers.map((p) => (p.id === data.id ? data : p))
-          : [...s.providers, data],
-      };
-    });
-    providerFormEl.close();
-    renderProviderList(providerListEl);
-    refreshModelButton();
-    toast(t("saved"));
+  /* ----- 提供商表单:关闭即自动保存;× 为不保存放弃 ----- */
+  let formBackdropDown = false;
+  providerFormEl.addEventListener("mousedown", (e) => {
+    formBackdropDown = e.target === providerFormEl;
   });
-  $("pf-cancel").addEventListener("click", () => providerFormEl.close());
-  providerFormEl.addEventListener("click", (e) => {
-    if (e.target === providerFormEl) providerFormEl.close();
+  providerFormEl.addEventListener("mouseup", (e) => {
+    if (formBackdropDown && e.target === providerFormEl) attemptSaveProviderForm();
   });
+  $("close-provider").addEventListener("click", () => providerFormEl.close());
   $("pf-key-visible").addEventListener("change", (e) => {
     $("pf-key").type = e.target.checked ? "text" : "password";
+  });
+
+  /* ----- 配置导入 / 导出 ----- */
+  $("export-config").addEventListener("click", () => {
+    const { providers, prefs } = getState();
+    const config = { app: "translate-lite", version: 1, providers, prompt: prefs.prompt, customPrompts: prefs.customPrompts, shortcuts: prefs.shortcuts, history: getState().history };
+    const url = URL.createObjectURL(new Blob([JSON.stringify(config, null, 2)], { type: "application/json" }));
+    Object.assign(document.createElement("a"), { href: url, download: "translate-config.json" }).click();
+    URL.revokeObjectURL(url);
+    dialogStatus(settingsEl, t("exported"), "ok");
+  });
+
+  $("import-config").addEventListener("click", () => $("import-file").click());
+  $("import-file").addEventListener("change", async (e) => {
+    const file = e.target.files[0];
+    e.target.value = ""; // 清空以允许重复选择同一文件
+    if (!file) return;
+
+    let config;
+    try {
+      config = JSON.parse(await file.text());
+    } catch {
+      return dialogStatus(settingsEl, t("importInvalid"), "error");
+    }
+    const valid = Array.isArray(config.providers)
+      && config.providers.every((p) => p.name && p.endpointUrl && p.apiKey && Array.isArray(p.models));
+    if (!valid) return dialogStatus(settingsEl, t("importInvalid"), "error");
+    if (!confirm(t("importConfirm"))) return;
+
+    setState({ providers: config.providers });
+    if (typeof config.prompt === "string") {
+      setPrefs({ prompt: { system: "", user: config.prompt } }); // 旧版单字符串文件
+    } else if (config.prompt && typeof config.prompt.user === "string") {
+      setPrefs({ prompt: { system: config.prompt.system || "", user: config.prompt.user } });
+    }
+    if (Array.isArray(config.customPrompts)) {
+      const roles = config.customPrompts.filter((role) => typeof role.user === "string");
+      setPrefs({ customPrompts: roles });
+    }
+    if (config.shortcuts && typeof config.shortcuts === "object") {
+      setPrefs({ shortcuts: { ...DEFAULT_SHORTCUTS, ...config.shortcuts } });
+      refreshTranslateHint();
+    }
+    if (Array.isArray(config.history)) {
+      const entries = config.history.filter((entry) => typeof entry.input === "string" && typeof entry.output === "string");
+      setState({ history: trimHistory(entries) });
+    }
+    if (config.providers.length && !currentModel()) {
+      // 原选中模型已不在,自动选第一个,让新设备开箱即用
+      setPrefs({ providerId: config.providers[0].id, modelId: config.providers[0].models[0]?.id ?? null });
+    }
+    promptSystemEl.value = getState().prefs.prompt.system;
+    promptUserEl.value = getState().prefs.prompt.user;
+    renderPromptRoles($("prompt-roles"));
+    renderProviderList(providerListEl);
+    refreshModelButton();
+    dialogStatus(settingsEl, t("imported", { count: config.providers.length }), "ok");
   });
 
   /* ----- 主题 ----- */
@@ -175,14 +414,111 @@ function bindEvents() {
   });
 }
 
-async function copyText(text) {
-  if (!text) return toast(t("noContent"));
+async function copyText(text, metaEl) {
+  if (!text) return paneStatus(metaEl, t("noContent"), "error");
   try {
     await navigator.clipboard.writeText(text);
-    toast(t("copied"));
+    paneStatus(metaEl, t("copied"), "ok");
   } catch {
-    toast(t("copyFailed"));
+    paneStatus(metaEl, t("copyFailed"), "error");
   }
+}
+
+/** 在光标处插入换行;手动派发 input 事件以刷新字数等监听 */
+function insertNewline(el) {
+  const start = el.selectionStart;
+  el.value = el.value.slice(0, start) + "\n" + el.value.slice(el.selectionEnd);
+  el.selectionStart = el.selectionEnd = start + 1;
+  el.dispatchEvent(new Event("input", { bubbles: true }));
+}
+
+/** 关闭最上层浮层:提供商表单 > 设置/关于/快捷键,最后收模型菜单 */
+function closeTopmostOverlay() {
+  if (providerFormEl.open) return attemptSaveProviderForm();
+  for (const dialog of [settingsEl, aboutEl, shortcutsEl]) {
+    if (dialog.open) return dialog.close();
+  }
+  if (!modelMenuEl.hidden) toggleModelMenu(false);
+}
+
+/** 提供商表单自动保存:校验通过则入库并关闭,失败留在表单内显示错误 */
+function attemptSaveProviderForm() {
+  const data = collectProviderForm(providerFormEl);
+  if (!data) return;
+  setState((s) => ({
+    providers: s.providers.some((p) => p.id === data.id)
+      ? s.providers.map((p) => (p.id === data.id ? data : p))
+      : [...s.providers, data],
+  }));
+  providerFormEl.close();
+  renderProviderList(providerListEl);
+  refreshModelButton();
+  dialogStatus(settingsEl, t("saved"), "ok");
+}
+
+/* ================= 翻译历史 ================= */
+
+const HISTORY_MAX_ENTRIES = 100;
+const HISTORY_MAX_BYTES = 512 * 1024;
+
+/** 历史上限:最多 100 条且序列化总量 ≤ 512KB,超出从最旧丢弃 */
+function trimHistory(history) {
+  let trimmed = history.slice(-HISTORY_MAX_ENTRIES);
+  while (trimmed.length > 1 && JSON.stringify(trimmed).length > HISTORY_MAX_BYTES) {
+    trimmed.shift();
+  }
+  return trimmed;
+}
+
+function pushHistory(entry) {
+  setState((s) => ({ history: trimHistory([...s.history, entry]) }));
+}
+
+/* ↑/↓ 回溯输入:光标在首行时 ↑ 回溯、末行时 ↓ 前进,其余交给光标移动;
+   软换行的长文本没有真实换行符,任何位置都算首行。手动编辑即退出回溯态 */
+let historyIndex = null;
+let historyDraft = null;
+
+function handleHistoryKey(e) {
+  const { history } = getState();
+  if (!history.length) return false;
+  const inputEl = document.activeElement === resultEl ? resultEl : sourceEl;
+  const outputEl = inputEl === sourceEl ? resultEl : sourceEl;
+
+  const beforeCursor = inputEl.value.slice(0, inputEl.selectionStart);
+  const afterCursor = inputEl.value.slice(inputEl.selectionEnd);
+
+  if (e.key === "ArrowUp") {
+    if (historyIndex === null && beforeCursor.includes("\n")) return false;
+    if (historyIndex === null) {
+      historyDraft = { input: inputEl.value, output: outputEl.value };
+      historyIndex = history.length - 1;
+    } else {
+      historyIndex = Math.max(0, historyIndex - 1);
+    }
+  } else {
+    if (afterCursor.includes("\n")) return false;
+    if (historyIndex === null) return false;
+    historyIndex += 1;
+    if (historyIndex >= history.length) {
+      historyIndex = null;
+      inputEl.value = historyDraft.input;
+      outputEl.value = historyDraft.output;
+      historyDraft = null;
+      updateCount();
+      return true;
+    }
+  }
+
+  const entry = history[historyIndex];
+  inputEl.value = entry.input;
+  outputEl.value = entry.output;
+  updateCount();
+  paneStatus(sourceMetaEl, "");
+  paneStatus(metaEl, "");
+  sourceReasoningEl.hidden = true;
+  reasoningEl.hidden = true;
+  return true;
 }
 
 /* ================= 翻译流程 ================= */
@@ -196,19 +532,20 @@ async function doTranslate(fromRight) {
   const inputEl = fromRight ? resultEl : sourceEl;
   const outputEl = fromRight ? sourceEl : resultEl;
   const outputMetaEl = fromRight ? sourceMetaEl : metaEl;
+  const inputMetaEl = fromRight ? metaEl : sourceMetaEl;
   const outputReasoningEl = fromRight ? sourceReasoningEl : reasoningEl;
   const outputReasoningBodyEl = fromRight ? sourceReasoningBodyEl : reasoningBodyEl;
   const inputReasoningEl = fromRight ? reasoningEl : sourceReasoningEl;
   const text = inputEl.value.trim();
   if (!text) {
-    toast(t("inputRequired"));
+    paneStatus(inputMetaEl, t("inputRequired"), "error");
     inputEl.focus();
     return;
   }
 
   const cur = currentModel();
   if (!cur) {
-    toast(t("configureModel"));
+    paneStatus(inputMetaEl, t("configureModel"), "error");
     openSettings();
     return;
   }
@@ -217,18 +554,22 @@ async function doTranslate(fromRight) {
   const previousText = outputEl.value;
   controller = request;
   activeFromRight = fromRight;
+  historyIndex = null;
   setTranslating(true, fromRight);
   outputEl.readOnly = true;
-  outputMetaEl.textContent = "";
+  paneStatus(outputMetaEl, "");
   inputReasoningEl.hidden = true;
   outputReasoningEl.hidden = true;
   outputReasoningEl.open = true;
   outputReasoningBodyEl.textContent = "";
 
-  const template = getState().prefs.prompt || DEFAULT_PROMPT;
-  const user = template.includes("{{text}}")
-    ? template.replaceAll("{{text}}", text)
-    : `${template}\n\n${text}`;
+  /* 活动提示词:角色规则走 system,待翻译文本包装进 user */
+  const activePrompt = getState().prefs.prompt;
+  const system = activePrompt?.system || "";
+  const userTemplate = activePrompt?.user || "";
+  const user = userTemplate.includes("{{text}}")
+    ? userTemplate.replaceAll("{{text}}", text)
+    : `${userTemplate}\n\n${text}`;
 
   const t0 = performance.now();
   let acc = "";
@@ -239,6 +580,7 @@ async function doTranslate(fromRight) {
       apiKey: cur.provider.apiKey,
       model: cur.model,
       extra: cur.extra, // 模型级附加参数(思考档位等),未配置则为空
+      system,
       user,
       signal: request.signal,
       onDelta: (d) => {
@@ -254,18 +596,21 @@ async function doTranslate(fromRight) {
     });
 
     outputReasoningEl.open = false;
-    outputMetaEl.textContent = acc
-      ? t("modelTime", { model: cur.name, time: Math.round(performance.now() - t0) })
-      : t("noResponse");
+    paneStatus(
+      outputMetaEl,
+      acc ? t("modelTime", { model: cur.name, time: Math.round(performance.now() - t0) }) : t("noResponse"),
+      acc ? "info" : "error"
+    );
+    if (acc) pushHistory({ input: text, output: acc });
   } catch (e) {
     if (e.name === "AbortError") {
-      outputMetaEl.textContent = t("stopped");
+      paneStatus(outputMetaEl, t("stopped"));
     } else {
       outputEl.value = previousText;
       if (fromRight) updateCount();
       outputReasoningEl.hidden = true;
-      outputMetaEl.textContent = t("requestFailed");
-      toast(e.message);
+      /* 完整错误写入编辑栏脚注行,常驻可读、可选中复制 */
+      paneStatus(outputMetaEl, `${t("requestFailed")}: ${e.message}`, "error");
     }
   } finally {
     outputEl.readOnly = false;
@@ -303,13 +648,48 @@ function toggleModelMenu(show) {
 
 function openSettings() {
   renderProviderList(providerListEl);
+  renderPromptRoles($("prompt-roles"));
+  dialogStatus(settingsEl, "");
   settingsEl.showModal();
+}
+
+/** 编辑栏脚注行状态:常驻显示、可选中复制 */
+function paneStatus(el, message, kind = "info") {
+  el.textContent = message;
+  el.dataset.kind = kind;
+}
+
+/** 双栏提示词(系统规则 / 用户模板) → 活动提示词 */
+function promptInputToState() {
+  setPrefs({ prompt: { system: promptSystemEl.value, user: promptUserEl.value } });
+}
+
+/* mousedown 与 mouseup 元素不同时, click 会派发在二者的最近公共祖先上:
+   在输入框里拖选文字、松手落在弹窗背景时, 公共祖先恰是 <dialog> 本身,
+   会被误判为"点击背景关闭"。故要求按下与松开都在背景上才关闭。 */
+function closeOnBackdropClick(dialogEl) {
+  let downOnBackdrop = false;
+  dialogEl.addEventListener("mousedown", (e) => {
+    downOnBackdrop = e.target === dialogEl;
+  });
+  dialogEl.addEventListener("mouseup", (e) => {
+    if (downOnBackdrop && e.target === dialogEl) dialogEl.close();
+  });
 }
 
 function refreshModelButton() {
   const cur = currentModel();
   modelNameEl.textContent = cur ? cur.name : t("chooseModel");
   modelNameEl.classList.toggle("unset", !cur);
+}
+
+/** 把翻译按钮上的 Ctrl ⏎ 角标同步成当前翻译快捷键 */
+function refreshTranslateHint() {
+  const label = getState().prefs.shortcuts.translate
+    .split("+")
+    .map((part) => (part === "Enter" ? "⏎" : part))
+    .join("+");
+  for (const btn of [translateBtn, reverseBtn]) btn.querySelector("kbd").textContent = label;
 }
 
 function updateCount() {

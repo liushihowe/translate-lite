@@ -1,5 +1,5 @@
 /* ============================================================
-   ui.js — DOM 渲染片段(菜单 / 设置面板 / toast)
+   ui.js — DOM 渲染片段(菜单 / 设置面板 / 状态行)
    ============================================================ */
 
 import { getState, currentModel, uid } from "./state.js";
@@ -13,15 +13,13 @@ export function esc(s) {
     .replaceAll('"', "&quot;");
 }
 
-/* ---------- toast ---------- */
+/* ---------- 状态行:弹窗内常驻显示,可选中复制 ---------- */
 
-let toastTimer = null;
-export function toast(msg) {
-  const el = document.getElementById("toast");
-  el.textContent = msg;
-  el.classList.add("show");
-  clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => el.classList.remove("show"), 2200);
+export function dialogStatus(dialogEl, message, kind = "info") {
+  const el = dialogEl.querySelector(".dialog-status");
+  el.hidden = !message;
+  el.textContent = message;
+  el.dataset.kind = kind;
 }
 
 /* ---------- 模型弹出菜单 ---------- */
@@ -56,6 +54,101 @@ export function renderModelMenu(menuEl) {
 
 /* ---------- 设置:提供商列表 ---------- */
 
+/** 内置厂商预设:一键填充表单;API Key 始终由用户自填 */
+export const PROVIDER_PRESETS = {
+  deepseek: {
+    name: "DeepSeek 官方",
+    endpointUrl: "https://api.deepseek.com/v1/chat/completions",
+    models: [
+      { id: "deepseek-chat", name: "DeepSeek Chat", extra: {} },
+      { id: "deepseek-reasoner", name: "DeepSeek Reasoner", extra: {} },
+    ],
+  },
+  siliconflow: {
+    name: "硅基流动 SiliconFlow",
+    endpointUrl: "https://api.siliconflow.cn/v1/chat/completions",
+    models: [
+      { id: "deepseek-ai/DeepSeek-V3", name: "DeepSeek V3", extra: {} },
+      { id: "Qwen/Qwen2.5-72B-Instruct", name: "Qwen2.5 72B", extra: {} },
+    ],
+  },
+  tencent: {
+    name: "腾讯混元 TokenHub",
+    endpointUrl: "https://tokenhub.tencentmaas.com/v1/chat/completions",
+    models: [
+      { id: "hy-mt3-lite", name: "混元翻译 Lite", extra: {} },
+      { id: "hy-mt3-plus", name: "混元翻译 Plus", extra: {} },
+      { id: "hy-mt3-pro", name: "混元翻译 Pro", extra: {} },
+    ],
+  },
+};
+
+/* ---------- 快捷键列表 ---------- */
+
+/** 可自定义的快捷键动作 */
+export const SHORTCUT_ACTIONS = [
+  { id: "translate", labelKey: "scTranslate" },
+  { id: "newline", labelKey: "scNewline" },
+  { id: "modelMenu", labelKey: "scModel" },
+  { id: "settings", labelKey: "scSettings" },
+  { id: "help", labelKey: "scHelp" },
+  { id: "close", labelKey: "scClose" },
+];
+
+const kbdsOfCombo = (combo) =>
+  combo
+    .split("+")
+    .map((part) => (part === "Ctrl" ? "Ctrl / ⌘" : part))
+    .map((part) => `<kbd>${esc(part)}</kbd>`)
+    .join("");
+
+/** 渲染快捷键列表:全部动作皆可点击改键 */
+export function renderShortcutsList(listEl) {
+  const { shortcuts } = getState().prefs;
+  const rows = [
+    ...SHORTCUT_ACTIONS.map((action) => ({
+      keys: kbdsOfCombo(shortcuts[action.id] || ""),
+      label: t(action.labelKey),
+      id: action.id,
+    })),
+    { fixed: true, keys: ["↑ / ↓"], label: t("scHistory") },
+  ];
+  listEl.innerHTML = rows
+    .map((row) => `
+    <div>
+      <dt>${
+        row.fixed
+          ? row.keys.map((k) => `<kbd>${esc(k)}</kbd>`).join("")
+          : `<button type="button" class="shortcut-key" data-shortcut-edit="${esc(row.id)}" title="${esc(t("scEditHint"))}">${row.keys}</button>`
+      }</dt>
+      <dd>${esc(row.label)}</dd>
+    </div>`)
+    .join("");
+}
+
+/* ---------- 设置:提示词角色 ---------- */
+
+/** 渲染提示词角色行:应用 / 编辑 / 删除;内置角色同样可改可删 */
+export function renderPromptRoles(rowEl) {
+  const roles = getState().prefs.customPrompts;
+  rowEl.hidden = !roles.length;
+  rowEl.innerHTML = roles
+    .map((role) => {
+      const name = role.nameKey ? t(role.nameKey) : role.name;
+      return `
+      <span class="role-pair">
+        <button type="button" class="ghost-btn small" data-prompt-role="${esc(role.id)}">${esc(name)}</button>
+        <button type="button" class="ghost-btn small icon-only" data-prompt-role-edit="${esc(role.id)}" title="${esc(t("edit"))}">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 3a2.8 2.8 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/></svg>
+        </button>
+        <button type="button" class="ghost-btn small danger icon-only" data-prompt-role-del="${esc(role.id)}" title="${esc(t("delete"))}">×</button>
+      </span>`;
+    })
+    .join("");
+}
+
+/** 收集模型字段;额外参数以 JSON 对象并入请求体。 */
+
 export function renderProviderList(listEl) {
   const { providers } = getState();
   if (!providers.length) {
@@ -83,6 +176,7 @@ export function renderProviderList(listEl) {
 
 export function openProviderForm(dialogEl, provider = null) {
   dialogEl.dataset.editing = provider ? provider.id : "";
+  dialogStatus(dialogEl, "");
   dialogEl.querySelector("#pf-title").textContent = t(provider ? "providerFormEdit" : "providerFormAdd");
   dialogEl.querySelector("#pf-name").value = provider?.name || "";
   dialogEl.querySelector("#pf-url").value = provider?.endpointUrl || "";
@@ -94,6 +188,8 @@ export function openProviderForm(dialogEl, provider = null) {
   }
   dialogEl.querySelector("#pf-key-visible").checked = false;
   dialogEl.querySelector("#pf-key").type = "password";
+  dialogEl.querySelector("#pf-relay-row").hidden = true;
+  dialogEl.querySelector("#pf-relay").value = "";
   dialogEl.showModal();
 }
 
@@ -120,6 +216,15 @@ export function addModelRow(modelsEl, model = {}) {
     </div>`);
 }
 
+/** 把厂商预设填进表单(名称 / 接口地址 / 模型行);API Key 不动 */
+export function applyProviderPreset(dialogEl, preset) {
+  dialogEl.querySelector("#pf-name").value = preset.name;
+  dialogEl.querySelector("#pf-url").value = preset.endpointUrl;
+  const modelsEl = dialogEl.querySelector("#pf-models");
+  modelsEl.replaceChildren();
+  for (const model of preset.models) addModelRow(modelsEl, model);
+}
+
 /** 收集模型字段;额外参数以 JSON 对象并入请求体。 */
 export function collectProviderForm(dialogEl) {
   const name = dialogEl.querySelector("#pf-name").value.trim();
@@ -133,9 +238,9 @@ export function collectProviderForm(dialogEl) {
     const modelName = row.querySelector("[data-model-name]").value.trim();
     const extraRaw = row.querySelector("[data-model-extra]").value.trim();
 
-    if (!id) return toastError(t("requiredModelId", { number: i + 1 }));
-    if (!modelName) return toastError(t("requiredDisplayName", { number: i + 1 }));
-    if (models.some((model) => model.id === id)) return toastError(t("duplicateModelId", { id }));
+    if (!id) return formError(dialogEl, t("requiredModelId", { number: i + 1 }));
+    if (!modelName) return formError(dialogEl, t("requiredDisplayName", { number: i + 1 }));
+    if (models.some((model) => model.id === id)) return formError(dialogEl, t("duplicateModelId", { id }));
 
     let extra = {};
     if (extraRaw) {
@@ -143,22 +248,23 @@ export function collectProviderForm(dialogEl) {
         extra = JSON.parse(extraRaw);
         if (typeof extra !== "object" || !extra || Array.isArray(extra)) throw 0;
       } catch {
-        return toastError(t("invalidExtra", { number: i + 1 }));
+        return formError(dialogEl, t("invalidExtra", { number: i + 1 }));
       }
     }
     models.push({ id, name: modelName, extra });
   }
 
-  if (!name) return toastError(t("requiredName"));
-  if (!/^https?:\/\//.test(endpointUrl)) return toastError(t("invalidEndpoint"));
-  if (!apiKey) return toastError(t("requiredKey"));
-  if (!models.length) return toastError(t("requiredModels"));
+  if (!name) return formError(dialogEl, t("requiredName"));
+  if (!/^https?:\/\//.test(endpointUrl)) return formError(dialogEl, t("invalidEndpoint"));
+  if (!apiKey) return formError(dialogEl, t("requiredKey"));
+  if (!models.length) return formError(dialogEl, t("requiredModels"));
 
   const id = dialogEl.dataset.editing || uid();
   return { id, name, endpointUrl, apiKey, models };
 }
 
-function toastError(message) {
-  toast(message);
+/** 校验失败:状态行显示错误后终止收集 */
+function formError(dialogEl, message) {
+  dialogStatus(dialogEl, message, "error");
   return null;
 }

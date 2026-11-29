@@ -4,39 +4,96 @@
 
 const LS_KEY = "monet-translate:v2";
 
-/** 内置默认提示词:中英互译,端到端,模型自行判断方向 */
-export const DEFAULT_PROMPT = `You are a Chinese-English translation expert. Your task is to translate the text inside <translate_input>.
+/** 默认系统提示词:翻译引擎角色规则(用户提供的版本) */
+export const DEFAULT_PROMPT_SYSTEM = `You are a pure Chinese-English translation engine.
 
-<translate_input>
+Rules:
+1. Detect the dominant language inside <translate_input>.
+2. If the input is Chinese, translate it into English.
+3. If the input is Others, translate it into Chinese.
+4. Output only the translated text.
+5. Do not output the tags, original text, explanations, notes, or conversation.
+6. Preserve URLs, numbers, code, placeholders, and line breaks.`;
+
+/** 默认用户提示词:待翻译文本的包装模板 */
+export const DEFAULT_PROMPT_USER = `<translate_input>
 {{text}}
-</translate_input>
+</translate_input>`;
 
-Target language: The opposite language of the text inside <translate_input>.`;
+/** 可自定义的全局快捷键默认值;Ctrl 与 ⌘ 视为同一个修饰键 */
+export const DEFAULT_SHORTCUTS = {
+  translate: "Ctrl+Enter",
+  newline: "Enter",
+  modelMenu: "Ctrl+M",
+  settings: "Ctrl+,",
+  help: "Ctrl+/",
+  close: "Escape",
+};
 
 function defaults() {
   return {
     providers: [], // {id, name, endpointUrl, apiKey, models:[{id, name, extra}]}
+    history: [], // 翻译历史 {input, output},上限见 main.js trimHistory
     prefs: {
       theme: "system", // light | dark | system
       providerId: null,
       modelId: null,
-      prompt: DEFAULT_PROMPT,
+      prompt: { system: DEFAULT_PROMPT_SYSTEM, user: DEFAULT_PROMPT_USER }, // 活动提示词:规则在 system,待翻译文本包装在 user
+      customPrompts: [], // 用户自存的提示词角色 {id, name, text}
+      shortcuts: { ...DEFAULT_SHORTCUTS },
     },
   };
+}
+
+/** 内置提示词角色:只内置一个端到端互译,其余角色由用户自行新增。
+ *  每个角色 = 系统提示词(规则) + 用户提示词模板({{text}} 为待翻译内容) */
+export const BUILTIN_PROMPT_ROLES = [
+  {
+    id: "default",
+    nameKey: "promptPresetDefault",
+    system: DEFAULT_PROMPT_SYSTEM,
+    user: DEFAULT_PROMPT_USER,
+  },
+];
+
+function freshState() {
+  const state = defaults();
+  state.prefs.customPrompts = BUILTIN_PROMPT_ROLES.map((role) => ({ ...role }));
+  state.prefs.rolesMigrated = true;
+  state.prefs.promptV2 = true;
+  return state;
 }
 
 function load() {
   try {
     const raw = localStorage.getItem(LS_KEY);
-    if (!raw) return defaults();
+    if (!raw) return freshState();
     const parsed = JSON.parse(raw);
-    return {
-      ...defaults(),
-      ...parsed,
-      prefs: { ...defaults().prefs, ...(parsed.prefs || {}) },
-    };
+    const prefs = { ...defaults().prefs, ...(parsed.prefs || {}) };
+    prefs.shortcuts = { ...DEFAULT_SHORTCUTS, ...(prefs.shortcuts || {}) };
+    if (!prefs.rolesMigrated) {
+      /* 旧版本升级:把内置角色种入角色列表,仅此一次,之后删除不会再复活 */
+      const existing = prefs.customPrompts || [];
+      const missing = BUILTIN_PROMPT_ROLES.filter((role) => !existing.some((r) => r.id === role.id));
+      prefs.customPrompts = [...missing.map((role) => ({ ...role })), ...existing];
+      prefs.rolesMigrated = true;
+    }
+    if (!prefs.promptV2) {
+      /* 单字符串提示词升级为 {system, user} 结构;老角色 text → user,系统规则留空(行为不变) */
+      if (typeof prefs.prompt === "string") prefs.prompt = { system: "", user: prefs.prompt };
+      prefs.customPrompts = (prefs.customPrompts || []).map((role) =>
+        role.text !== undefined ? { id: role.id, name: role.name, nameKey: role.nameKey, system: "", user: role.text } : role
+      );
+      /* 未被改名过的内置角色换上新版 system/user 文案 */
+      for (const builtin of BUILTIN_PROMPT_ROLES) {
+        const idx = prefs.customPrompts.findIndex((r) => r.id === builtin.id);
+        if (idx >= 0 && prefs.customPrompts[idx].nameKey) prefs.customPrompts[idx] = { ...builtin };
+      }
+      prefs.promptV2 = true;
+    }
+    return { ...defaults(), ...parsed, prefs };
   } catch {
-    return defaults();
+    return freshState();
   }
 }
 
