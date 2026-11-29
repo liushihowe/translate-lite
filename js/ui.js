@@ -52,6 +52,26 @@ export function renderModelMenu(menuEl) {
   menuEl.innerHTML = html;
 }
 
+/* ---------- 提示词角色弹出菜单 ---------- */
+
+export function renderRoleMenu(menuEl) {
+  const { customPrompts, activeRoleId } = getState().prefs;
+  let html = "";
+  for (const role of customPrompts) {
+    const name = role.nameKey ? t(role.nameKey) : role.name;
+    const active = role.id === activeRoleId;
+    html += `
+      <button class="menu-item${active ? " active" : ""}" data-role="${esc(role.id)}">
+        <svg class="check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M20 6 9 17l-5-5"/></svg>
+        <span class="model-label" title="${esc(name)}">${esc(name)}</span>
+      </button>`;
+  }
+  if (!html) {
+    html = `<div class="menu-empty">${esc(t("roleMenuEmpty"))}</div>`;
+  }
+  menuEl.innerHTML = html;
+}
+
 /* ---------- 设置:提供商列表 ---------- */
 
 /** 内置厂商预设:一键填充表单;API Key 始终由用户自填 */
@@ -85,63 +105,52 @@ export const PROVIDER_PRESETS = {
 
 /* ---------- 快捷键列表 ---------- */
 
-/** 可自定义的快捷键动作 */
+/** 可自定义的快捷键动作:面板里全部走同一套"点击改键"逻辑 */
 export const SHORTCUT_ACTIONS = [
   { id: "translate", labelKey: "scTranslate" },
   { id: "newline", labelKey: "scNewline" },
+  { id: "promptMenu", labelKey: "scPromptMenu" },
   { id: "modelMenu", labelKey: "scModel" },
   { id: "settings", labelKey: "scSettings" },
   { id: "help", labelKey: "scHelp" },
   { id: "close", labelKey: "scClose" },
+  { id: "historyUp", labelKey: "scHistoryUp" },
+  { id: "historyDown", labelKey: "scHistoryDown" },
 ];
 
 const kbdsOfCombo = (combo) =>
   combo
     .split("+")
-    .map((part) => (part === "Ctrl" ? "Ctrl / ⌘" : part))
+    .map((part) =>
+      part === "Ctrl" ? "Ctrl / ⌘" : part === "ArrowUp" ? "↑" : part === "ArrowDown" ? "↓" : part
+    )
     .map((part) => `<kbd>${esc(part)}</kbd>`)
     .join("");
 
-/** 渲染快捷键列表:全部动作皆可点击改键 */
+/** 渲染快捷键列表:所有动作皆可点击改键,无固定行 */
 export function renderShortcutsList(listEl) {
   const { shortcuts } = getState().prefs;
-  const rows = [
-    ...SHORTCUT_ACTIONS.map((action) => ({
-      keys: kbdsOfCombo(shortcuts[action.id] || ""),
-      label: t(action.labelKey),
-      id: action.id,
-    })),
-    { fixed: true, keys: ["↑ / ↓"], label: t("scHistory") },
-  ];
-  listEl.innerHTML = rows
-    .map((row) => `
+  listEl.innerHTML = SHORTCUT_ACTIONS.map((action) => `
     <div>
-      <dt>${
-        row.fixed
-          ? row.keys.map((k) => `<kbd>${esc(k)}</kbd>`).join("")
-          : `<button type="button" class="shortcut-key" data-shortcut-edit="${esc(row.id)}" title="${esc(t("scEditHint"))}">${row.keys}</button>`
-      }</dt>
-      <dd>${esc(row.label)}</dd>
+      <dt><button type="button" class="shortcut-key" data-shortcut-edit="${esc(action.id)}" title="${esc(t("scEditHint"))}">${kbdsOfCombo(shortcuts[action.id] || "")}</button></dt>
+      <dd>${esc(t(action.labelKey))}</dd>
     </div>`)
     .join("");
 }
 
 /* ---------- 设置:提示词角色 ---------- */
 
-/** 渲染提示词角色行:应用 / 编辑 / 删除;内置角色同样可改可删 */
+/** 渲染提示词角色行:点击胶囊应用角色;共用"重命名/删除"按钮作用于激活角色 */
 export function renderPromptRoles(rowEl) {
-  const roles = getState().prefs.customPrompts;
-  rowEl.hidden = !roles.length;
-  rowEl.innerHTML = roles
+  const { customPrompts, activeRoleId } = getState().prefs;
+  rowEl.hidden = !customPrompts.length;
+  rowEl.innerHTML = customPrompts
     .map((role) => {
       const name = role.nameKey ? t(role.nameKey) : role.name;
+      const active = role.id === activeRoleId;
       return `
       <span class="role-pair">
-        <button type="button" class="ghost-btn small" data-prompt-role="${esc(role.id)}">${esc(name)}</button>
-        <button type="button" class="ghost-btn small icon-only" data-prompt-role-edit="${esc(role.id)}" title="${esc(t("edit"))}">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 3a2.8 2.8 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/></svg>
-        </button>
-        <button type="button" class="ghost-btn small danger icon-only" data-prompt-role-del="${esc(role.id)}" title="${esc(t("delete"))}">×</button>
+        <button type="button" class="ghost-btn small${active ? " active" : ""}" data-prompt-role="${esc(role.id)}">${esc(name)}</button>
       </span>`;
     })
     .join("");

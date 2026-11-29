@@ -5,8 +5,10 @@ const language = /^zh(?:-|$)/i.test(navigator.language || "") ? "zh" : "en";
 const messages = language === "zh" ? zh : en;
 
 export function t(key, values = {}) {
-  const message = messages[key];
-  return message.replace(/\{(\w+)\}/g, (_, name) => values[name]);
+  const message = messages[key] ?? key; // 缺 key 时显示 key 名, 便于排查而不是整页崩溃
+  return message.replace(/\{(\w+)\}/g, (match, name) =>
+    name in values ? values[name] : match // 缺值保留字面占位符, 文案里的 {{text}} 不受影响
+  );
 }
 
 export function applyTranslations() {

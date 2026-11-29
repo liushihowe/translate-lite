@@ -59,6 +59,11 @@
         <span id="model-name" class="tool-value unset">选择模型</span>
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>
       </button>
+      <button id="role-btn" class="tool-select" title="选择提示词角色" data-i18n-title="chooseRoleTitle">
+        <span class="tool-label" data-i18n="promptLabel">提示词</span>
+        <span id="role-name" class="tool-value unset">选择角色</span>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>
+      </button>
     </div>
 
     <div class="translate-grid">
@@ -107,8 +112,9 @@
     </div>
   </main>
 
-  <!-- ============ 模型弹出菜单 ============ -->
+  <!-- ============ 弹出菜单(模型 / 提示词角色) ============ -->
   <div id="model-menu" class="menu" hidden></div>
+  <div id="role-menu" class="menu" hidden></div>
 
   <!-- ============ 设置 ============ -->
   <dialog id="settings" class="dialog">
@@ -131,6 +137,8 @@
         <div class="prompt-presets" id="prompt-roles"></div>
         <div class="prompt-presets">
           <button type="button" class="ghost-btn small" id="prompt-save-as" data-i18n="savePromptAs">＋ 新增角色</button>
+          <button type="button" class="ghost-btn small" id="prompt-rename" data-i18n="renameRole">重命名</button>
+          <button type="button" class="ghost-btn small danger" id="prompt-delete" data-i18n="delete">删除</button>
         </div>
         <div class="prompt-grid">
           <label class="field">

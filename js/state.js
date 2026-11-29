@@ -24,6 +24,9 @@ export const DEFAULT_PROMPT_USER = `<translate_input>
 export const DEFAULT_SHORTCUTS = {
   translate: "Ctrl+Enter",
   newline: "Enter",
+  historyUp: "ArrowUp",
+  historyDown: "ArrowDown",
+  promptMenu: "Ctrl+P",
   modelMenu: "Ctrl+M",
   settings: "Ctrl+,",
   help: "Ctrl+/",
@@ -37,6 +40,7 @@ function defaults() {
     prefs: {
       theme: "system", // light | dark | system
       streamOutput: true, // 流式输出;关闭则等生成完毕一次性显示
+      activeRoleId: null, // 当前应用的提示词角色;文本框编辑自动写回该角色
       providerId: null,
       modelId: null,
       prompt: { system: DEFAULT_PROMPT_SYSTEM, user: DEFAULT_PROMPT_USER }, // 活动提示词:规则在 system,待翻译文本包装在 user

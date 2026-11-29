@@ -14,6 +14,7 @@ import {
 } from "./state.js";
 import {
   renderModelMenu,
+  renderRoleMenu,
   renderProviderList,
   openProviderForm,
   addModelRow,
@@ -42,6 +43,9 @@ const reverseBtn = $("btn-translate-reverse");
 const modelBtn = $("model-btn");
 const modelNameEl = $("model-name");
 const modelMenuEl = $("model-menu");
+const roleBtn = $("role-btn");
+const roleNameEl = $("role-name");
+const roleMenuEl = $("role-menu");
 const settingsEl = $("settings");
 const aboutEl = $("about");
 const shortcutsEl = $("shortcuts");
@@ -58,6 +62,7 @@ init();
 function init() {
   applyTranslations();
   refreshModelButton();
+  refreshRoleButton();
   promptSystemEl.value = getState().prefs.prompt.system;
   promptUserEl.value = getState().prefs.prompt.user;
   $("stream-toggle").checked = getState().prefs.streamOutput;
@@ -135,7 +140,9 @@ function bindEvents() {
       e.stopPropagation();
       if (e.key === "Escape") return stopRecording();
       if (["Control", "Shift", "Alt", "Meta"].includes(e.key)) return; // 只按了修饰键,等主键
-      if (!e.ctrlKey && !e.metaKey && e.key !== "Enter") {
+      /* 单一规则:带修饰键,或方向/功能/Enter 等非输入字符键 */
+      const printable = e.key.length === 1 || e.key === "Space" || e.key === "Backspace";
+      if (!e.ctrlKey && !e.metaKey && !e.altKey && printable) {
         dialogStatus(shortcutsEl, t("scNeedModifier"), "error");
         return stopRecording();
       }
@@ -151,7 +158,7 @@ function bindEvents() {
       return;
     }
 
-    if (e.key === "Escape" && (providerFormEl.open || settingsEl.open || aboutEl.open || shortcutsEl.open || !modelMenuEl.hidden)) {
+    if (e.key === "Escape" && (providerFormEl.open || settingsEl.open || aboutEl.open || shortcutsEl.open || !modelMenuEl.hidden || !roleMenuEl.hidden)) {
       /* 拦截原生 Esc 关闭,让"关闭"键位也可自定义 */
       e.preventDefault();
       if (comboFromEvent(e) === getState().prefs.shortcuts.close) closeTopmostOverlay();
@@ -161,14 +168,18 @@ function bindEvents() {
     const { shortcuts } = getState().prefs;
     const inPane = document.activeElement === sourceEl || document.activeElement === resultEl;
 
-    /* ↑/↓ 回溯翻译历史:空输入或回溯态时接管,其余时候让光标正常移动 */
-    if (inPane && !e.ctrlKey && !e.metaKey && !e.altKey && (e.key === "ArrowUp" || e.key === "ArrowDown")) {
-      if (handleHistoryKey(e)) e.preventDefault();
+    /* 历史回溯:绑定裸 ↑/↓ 时保持 readline 规则(光标先在行间移动),改键后直接回溯 */
+    if (inPane && combo === shortcuts.historyUp) {
+      if (handleHistoryKey(e, true, combo === "ArrowUp")) e.preventDefault();
+      return;
+    }
+    if (inPane && combo === shortcuts.historyDown) {
+      if (handleHistoryKey(e, false, combo === "ArrowDown")) e.preventDefault();
       return;
     }
 
-    /* 无修饰键组合只在翻译文本框内生效,不劫持按钮回车等原生行为 */
-    if (!(e.ctrlKey || e.metaKey) && !(inPane && e.key === "Enter")) return;
+    /* 文本框内无修饰键的输入字符不劫持,正常打字 */
+    if (inPane && !e.ctrlKey && !e.metaKey && !e.altKey && (e.key.length === 1 || e.key === "Backspace")) return;
 
     /* 换行/翻译改键后,未匹配任何动作的 Enter 不再原生换行 */
     if (inPane && e.key === "Enter" && !Object.values(shortcuts).includes(combo)) {
@@ -185,6 +196,9 @@ function bindEvents() {
     } else if (combo === shortcuts.modelMenu) {
       e.preventDefault();
       toggleModelMenu(modelMenuEl.hidden);
+    } else if (combo === shortcuts.promptMenu) {
+      e.preventDefault();
+      toggleRoleMenu(roleMenuEl.hidden);
     } else if (combo === shortcuts.settings) {
       e.preventDefault();
       openSettings();
@@ -233,6 +247,21 @@ function bindEvents() {
     toggleModelMenu(false);
   });
 
+  /* ----- 提示词角色菜单 ----- */
+  roleBtn.addEventListener("click", () => toggleRoleMenu(roleMenuEl.hidden));
+  document.addEventListener("click", (e) => {
+    if (!roleMenuEl.hidden && !roleMenuEl.contains(e.target) && !roleBtn.contains(e.target)) {
+      toggleRoleMenu(false);
+    }
+  });
+  roleMenuEl.addEventListener("click", (e) => {
+    const item = e.target.closest(".menu-item[data-role]");
+    if (!item) return;
+    const role = findRole(item.dataset.role);
+    if (role) applyPromptRole(role);
+    toggleRoleMenu(false);
+  });
+
   /* ----- 设置面板 ----- */
   $("open-settings").addEventListener("click", openSettings);
   $("close-settings").addEventListener("click", () => settingsEl.close());
@@ -261,43 +290,76 @@ function bindEvents() {
     const name = prompt(t("promptNamePrompt"), fallback);
     if (!name || !name.trim()) return;
     const role = { id: uid(), name: name.trim(), system: promptSystemEl.value, user };
-    setPrefs({ customPrompts: [...getState().prefs.customPrompts, role] });
+    setPrefs({ customPrompts: [...getState().prefs.customPrompts, role], activeRoleId: role.id });
     renderPromptRoles(promptRolesEl);
+    refreshRoleButton();
     dialogStatus(settingsEl, t("saved"), "ok");
   });
 
   promptRolesEl.addEventListener("click", (e) => {
-    const editBtn = e.target.closest("[data-prompt-role-edit]");
-    const delBtn = e.target.closest("[data-prompt-role-del]");
     const applyBtn = e.target.closest("[data-prompt-role]");
-    if (editBtn) {
-      const role = findRole(editBtn.dataset.promptRoleEdit);
-      if (!role) return;
-      const user = promptUserEl.value.trim();
-      if (!user) return dialogStatus(settingsEl, t("promptEmpty"), "error");
-      const name = prompt(t("promptNamePrompt"), roleDisplayName(role));
-      if (!name || !name.trim()) return;
-      const updated = { id: role.id, name: name.trim(), system: promptSystemEl.value, user };
-      setPrefs({
-        customPrompts: getState().prefs.customPrompts.map((r) => (r.id === role.id ? updated : r)),
-      });
-      renderPromptRoles(promptRolesEl);
-      dialogStatus(settingsEl, t("saved"), "ok");
-    } else if (delBtn) {
-      const role = findRole(delBtn.dataset.promptRoleDel);
-      if (role && confirm(t("deleteRoleConfirm", { name: roleDisplayName(role) }))) {
-        setPrefs({ customPrompts: getState().prefs.customPrompts.filter((r) => r.id !== role.id) });
-        renderPromptRoles(promptRolesEl);
-        dialogStatus(settingsEl, t("deleted"), "info");
-      }
-    } else if (applyBtn) {
+    if (applyBtn) {
       const role = findRole(applyBtn.dataset.promptRole);
-      if (!role) return;
-      promptSystemEl.value = role.system || "";
-      promptUserEl.value = role.user;
-      promptInputToState();
+      if (role) applyPromptRole(role);
     }
   });
+
+  /* 共用的"重命名 / 删除"都作用于当前激活角色 */
+  $("prompt-rename").addEventListener("click", () => {
+    const role = findRole(getState().prefs.activeRoleId);
+    if (!role) return dialogStatus(settingsEl, t("noActiveRole"), "error");
+    const capsule = promptRolesEl.querySelector(`[data-prompt-role="${role.id}"]`);
+    if (capsule) startRoleRename(capsule, role);
+  });
+
+  $("prompt-delete").addEventListener("click", () => {
+    const role = findRole(getState().prefs.activeRoleId);
+    if (!role) return dialogStatus(settingsEl, t("noActiveRole"), "error");
+    if (confirm(t("deleteRoleConfirm", { name: roleDisplayName(role) }))) {
+      setPrefs({
+        customPrompts: getState().prefs.customPrompts.filter((r) => r.id !== role.id),
+        activeRoleId: null,
+      });
+      renderPromptRoles(promptRolesEl);
+      refreshRoleButton();
+      dialogStatus(settingsEl, t("deleted"), "info");
+    }
+  });
+
+  /* 重命名: 激活胶囊原位变输入框,Enter 提交 / Esc 取消 */
+  function startRoleRename(capsuleBtn, role) {
+    const input = document.createElement("input");
+    input.type = "text";
+    input.className = "role-rename";
+    input.value = roleDisplayName(role);
+    capsuleBtn.replaceWith(input);
+    input.focus();
+    input.select();
+
+    let cancelled = false;
+    input.addEventListener("keydown", (e) => {
+      e.stopPropagation(); // 重命名输入期间不响应全局快捷键与 Esc 关闭
+      if (e.key === "Enter") {
+        e.preventDefault();
+        input.blur();
+      } else if (e.key === "Escape") {
+        cancelled = true;
+        input.blur();
+      }
+    });
+    input.addEventListener("blur", () => {
+      const name = input.value.trim();
+      if (!cancelled && name && name !== roleDisplayName(role)) {
+        setPrefs({
+          customPrompts: getState().prefs.customPrompts.map((r) =>
+            r.id === role.id ? { ...r, name, nameKey: undefined } : r
+          ),
+        });
+        refreshRoleButton();
+      }
+      renderPromptRoles(promptRolesEl);
+    });
+  }
 
   /* ----- 提供商 CRUD ----- */
   $("add-provider").addEventListener("click", () => openProviderForm(providerFormEl));
@@ -387,7 +449,7 @@ function bindEvents() {
     }
     if (Array.isArray(config.customPrompts)) {
       const roles = config.customPrompts.filter((role) => typeof role.user === "string");
-      setPrefs({ customPrompts: roles });
+      setPrefs({ customPrompts: roles, activeRoleId: null });
     }
     if (config.shortcuts && typeof config.shortcuts === "object") {
       setPrefs({ shortcuts: { ...DEFAULT_SHORTCUTS, ...config.shortcuts } });
@@ -406,6 +468,7 @@ function bindEvents() {
     renderPromptRoles($("prompt-roles"));
     renderProviderList(providerListEl);
     refreshModelButton();
+    refreshRoleButton();
     dialogStatus(settingsEl, t("imported", { count: config.providers.length }), "ok");
   });
 
@@ -436,13 +499,14 @@ function insertNewline(el) {
   el.dispatchEvent(new Event("input", { bubbles: true }));
 }
 
-/** 关闭最上层浮层:提供商表单 > 设置/关于/快捷键,最后收模型菜单 */
+/** 关闭最上层浮层:提供商表单 > 设置/关于/快捷键,最后收模型/角色菜单 */
 function closeTopmostOverlay() {
   if (providerFormEl.open) return attemptSaveProviderForm();
   for (const dialog of [settingsEl, aboutEl, shortcutsEl]) {
     if (dialog.open) return dialog.close();
   }
   if (!modelMenuEl.hidden) toggleModelMenu(false);
+  if (!roleMenuEl.hidden) toggleRoleMenu(false);
 }
 
 /** 提供商表单自动保存:校验通过则入库并关闭,失败留在表单内显示错误 */
@@ -484,7 +548,7 @@ function pushHistory(entry) {
 let historyIndex = null;
 let historyDraft = null;
 
-function handleHistoryKey(e) {
+function handleHistoryKey(e, isUp, caretMovesLines) {
   const { history } = getState();
   if (!history.length) return false;
   const inputEl = document.activeElement === resultEl ? resultEl : sourceEl;
@@ -493,8 +557,8 @@ function handleHistoryKey(e) {
   const atFirstLine = !inputEl.value.slice(0, inputEl.selectionStart).includes("\n");
   const atLastLine = !inputEl.value.slice(inputEl.selectionEnd).includes("\n");
 
-  if (e.key === "ArrowUp") {
-    if (!atFirstLine) return false; // 行间上移,交给浏览器默认光标移动
+  if (isUp) {
+    if (caretMovesLines && !atFirstLine) return false; // 行间上移,交给浏览器默认光标移动
     if (historyIndex === null) {
       historyDraft = { input: inputEl.value, output: outputEl.value };
       historyIndex = history.length - 1;
@@ -502,7 +566,7 @@ function handleHistoryKey(e) {
       historyIndex = Math.max(0, historyIndex - 1);
     }
   } else {
-    if (!atLastLine) return false; // 行间下移,交给浏览器默认光标移动
+    if (caretMovesLines && !atLastLine) return false; // 行间下移,交给浏览器默认光标移动
     if (historyIndex === null) return false;
     historyIndex += 1;
     if (historyIndex >= history.length) {
@@ -521,7 +585,7 @@ function handleHistoryKey(e) {
   const entry = history[historyIndex];
   inputEl.value = entry.input;
   outputEl.value = entry.output;
-  if (e.key === "ArrowUp") {
+  if (isUp) {
     inputEl.setSelectionRange(0, 0); // 向上回溯:光标停在第一行行首
     inputEl.scrollTop = 0;
   } else {
@@ -657,9 +721,41 @@ function toggleModelMenu(show) {
     modelMenuEl.style.left = `${Math.max(8, r.left)}px`;
     modelMenuEl.style.top = `${r.bottom + 8}px`;
     modelMenuEl.hidden = false;
+    roleMenuEl.hidden = true; // 两个菜单互斥
   } else {
     modelMenuEl.hidden = true;
   }
+}
+
+function toggleRoleMenu(show) {
+  if (show) {
+    renderRoleMenu(roleMenuEl);
+    const r = roleBtn.getBoundingClientRect();
+    roleMenuEl.hidden = false;
+    roleMenuEl.style.top = `${r.bottom + 8}px`;
+    const maxLeft = document.documentElement.clientWidth - roleMenuEl.offsetWidth - 8;
+    roleMenuEl.style.left = `${Math.max(8, Math.min(r.left, maxLeft))}px`;
+    modelMenuEl.hidden = true; // 两个菜单互斥
+  } else {
+    roleMenuEl.hidden = true;
+  }
+}
+
+/** 应用提示词角色:激活并同步双栏文本框(设置面板与工具栏菜单共用) */
+function applyPromptRole(role) {
+  setPrefs({ activeRoleId: role.id });
+  promptSystemEl.value = role.system || "";
+  promptUserEl.value = role.user;
+  promptInputToState();
+  renderPromptRoles($("prompt-roles"));
+  refreshRoleButton();
+}
+
+function refreshRoleButton() {
+  const { customPrompts, activeRoleId } = getState().prefs;
+  const role = customPrompts.find((r) => r.id === activeRoleId);
+  roleNameEl.textContent = role ? (role.nameKey ? t(role.nameKey) : role.name) : t("chooseRole");
+  roleNameEl.classList.toggle("unset", !role);
 }
 
 function openSettings() {
@@ -675,9 +771,18 @@ function paneStatus(el, message, kind = "info") {
   el.dataset.kind = kind;
 }
 
-/** 双栏提示词(系统规则 / 用户模板) → 活动提示词 */
+/* 双栏提示词(系统规则 / 用户模板) → 活动提示词;
+   有激活角色时同步写回该角色,保证"正在编辑的就是角色本身" */
 function promptInputToState() {
-  setPrefs({ prompt: { system: promptSystemEl.value, user: promptUserEl.value } });
+  const prefs = getState().prefs;
+  const prompt = { system: promptSystemEl.value, user: promptUserEl.value };
+  const patch = { prompt };
+  if (prefs.activeRoleId && prefs.customPrompts.some((r) => r.id === prefs.activeRoleId)) {
+    patch.customPrompts = prefs.customPrompts.map((r) =>
+      r.id === prefs.activeRoleId ? { ...r, ...prompt } : r
+    );
+  }
+  setPrefs(patch);
 }
 
 /* mousedown 与 mouseup 元素不同时, click 会派发在二者的最近公共祖先上:
