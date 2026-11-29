@@ -474,7 +474,8 @@ function pushHistory(entry) {
   setState((s) => ({ history: trimHistory([...s.history, entry]) }));
 }
 
-/* ↑/↓ 回溯输入:光标在首行时 ↑ 回溯、末行时 ↓ 前进,其余交给光标移动;
+/* ↑/↓ 回溯输入:完全对称的 readline 规则 —— 光标不在首行时 ↑ 只在行间上移,
+   到首行才回溯上一条;光标不在末行时 ↓ 只在行间下移,到末行才前进下一条。
    软换行的长文本没有真实换行符,任何位置都算首行。手动编辑即退出回溯态 */
 let historyIndex = null;
 let historyDraft = null;
@@ -485,11 +486,11 @@ function handleHistoryKey(e) {
   const inputEl = document.activeElement === resultEl ? resultEl : sourceEl;
   const outputEl = inputEl === sourceEl ? resultEl : sourceEl;
 
-  const beforeCursor = inputEl.value.slice(0, inputEl.selectionStart);
-  const afterCursor = inputEl.value.slice(inputEl.selectionEnd);
+  const atFirstLine = !inputEl.value.slice(0, inputEl.selectionStart).includes("\n");
+  const atLastLine = !inputEl.value.slice(inputEl.selectionEnd).includes("\n");
 
   if (e.key === "ArrowUp") {
-    if (historyIndex === null && beforeCursor.includes("\n")) return false;
+    if (!atFirstLine) return false; // 行间上移,交给浏览器默认光标移动
     if (historyIndex === null) {
       historyDraft = { input: inputEl.value, output: outputEl.value };
       historyIndex = history.length - 1;
@@ -497,7 +498,7 @@ function handleHistoryKey(e) {
       historyIndex = Math.max(0, historyIndex - 1);
     }
   } else {
-    if (afterCursor.includes("\n")) return false;
+    if (!atLastLine) return false; // 行间下移,交给浏览器默认光标移动
     if (historyIndex === null) return false;
     historyIndex += 1;
     if (historyIndex >= history.length) {
@@ -505,6 +506,9 @@ function handleHistoryKey(e) {
       inputEl.value = historyDraft.input;
       outputEl.value = historyDraft.output;
       historyDraft = null;
+      const end = inputEl.value.length;
+      inputEl.setSelectionRange(end, end); // 回到草稿续写:光标停末尾
+      inputEl.scrollTop = inputEl.scrollHeight;
       updateCount();
       return true;
     }
@@ -513,6 +517,14 @@ function handleHistoryKey(e) {
   const entry = history[historyIndex];
   inputEl.value = entry.input;
   outputEl.value = entry.output;
+  if (e.key === "ArrowUp") {
+    inputEl.setSelectionRange(0, 0); // 向上回溯:光标停在第一行行首
+    inputEl.scrollTop = 0;
+  } else {
+    const end = inputEl.value.length;
+    inputEl.setSelectionRange(end, end); // 向下前进:光标停在最后一行末尾
+    inputEl.scrollTop = inputEl.scrollHeight;
+  }
   updateCount();
   paneStatus(sourceMetaEl, "");
   paneStatus(metaEl, "");
